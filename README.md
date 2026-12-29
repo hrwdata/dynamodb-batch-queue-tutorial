@@ -6,10 +6,12 @@ The repository is intentionally **DynamoDB-centric**. It uses DynamoDB as a work
 
 ## Local-First Usage
 
-You can run the core tutorial locally without AWS credentials or cloud resources:
+Run these commands from the repository root with Python 3. No AWS credentials,
+cloud resources or third-party packages are needed for the local examples.
+The simulation compares capacity; it does not dispatch jobs or replace a queue
+or workflow orchestrator.
 
 ```bash
-pip install -r requirements.txt
 python -m unittest discover -s tests -v
 python tutorial.py --source local
 ```
@@ -80,6 +82,11 @@ The primary key is:
 - partition key: `batch_date`
 - sort key: `window_job_id`, formatted as `<requested_window>#<job_id>`
 
+The AWS example queries one partition by `batch_date`. With `--window 02:00`,
+the same query restricts the sort key to the prefix `02:00#`. This groups
+jobs by requested window and keeps distinct job IDs within a window, without
+scanning other nights.
+
 Example item:
 
 ```json
@@ -119,13 +126,11 @@ Exclusive-lock jobs are treated as special blocking jobs that consume the full w
 
 ## Setup
 
-Install the core dependencies:
+For the optional AWS path, install the SDK:
 
 ```bash
 pip install -r requirements.txt
 ```
-
-The local tutorial path requires only Python and the packages in `requirements.txt`.
 
 Run the local test suite:
 
@@ -188,18 +193,39 @@ python tutorial.py --source aws --batch-date 2026-05-13 --window 02:00 --workers
 - The sample dataset is small and instructional.
 - The simulator uses a simplified dispatch policy.
 - Exclusive-lock jobs are modeled as full-pool blockers for clarity.
+- If every job takes an exclusive lock, jobs run one at a time even with
+  multiple workers. With `--workers 1`, all jobs run one at a time.
+- Provide positive integer runtimes in minutes. The loader converts
+  `estimated_runtime_minutes` to an integer; it does not fill in missing
+  values or repair invalid ones.
 - The tutorial is not a production scheduler.
 - The tutorial is not the canonical AWS operational queue pattern; SQS is.
 
 ## Verification
 
-The local tutorial path is intended to work without provisioning AWS resources:
+Run the [local commands](#local-first-usage) above. With the bundled samples
+and default window, compare these lines from the two scenarios:
+
+| Metric | Stable baseline | Overloaded stress test |
+| --- | ---: | ---: |
+| `rho` | 0.38 | 1.29 |
+| `average_wait_minutes` | 29.00 | 246.67 |
+| `p95_wait_minutes` | 50.00 | 390.00 |
+| `average_queue_length` | 1.21 | 7.40 |
+| `worker_utilization` | 61.11% | 100.00% |
+| `overflow_jobs` | 0 | 9 |
+| `overflow_risk` | 0.00% | 75.00% |
+
+Overflow counts jobs that finish after the window, not jobs dropped by
+the simulator. In the overloaded sample, 9 of 12 jobs finish late.
+To check the empty case, select a window with no matching jobs:
 
 ```bash
-python tutorial.py --source local
+python tutorial.py --source local --batch-date 2026-05-13 --window 23:59
 ```
 
-The AWS-backed path is kept separate so the core teaching flow stays lightweight and easy to review.
+An empty date or window prints `No queued jobs matched the selected batch date and window.`
+instead of simulation metrics.
 
 ## References
 
